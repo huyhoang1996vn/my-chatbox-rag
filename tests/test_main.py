@@ -35,7 +35,8 @@ def test_ingest_rejects_wrong_secret(client):
 
 
 def test_ingest_accepts_correct_secret(client):
-    with patch("main.ingest", return_value=10):
+    with patch("main.ingest", return_value=10), \
+         patch("main.INGEST_SECRET", "test-secret"):
         response = client.post("/ingest?secret=test-secret")
     assert response.status_code == 200
     assert response.json() == {"status": "ok", "chunks": 10}

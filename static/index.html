@@ -1,0 +1,198 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ShareCV — Hỏi Đáp Điều Khoản CTV</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #1a1a2e;
+      color: #e0e0e0;
+      font-family: system-ui, -apple-system, sans-serif;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      background: #16213e;
+      padding: 14px 20px;
+      border-bottom: 1px solid #0f3460;
+      flex-shrink: 0;
+    }
+    header h1 { font-size: 1.05rem; color: #e94560; }
+    header p { font-size: 0.78rem; color: #8888aa; margin-top: 3px; }
+    #messages {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .msg {
+      max-width: 82%;
+      padding: 10px 14px;
+      border-radius: 12px;
+      line-height: 1.55;
+      font-size: 0.92rem;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .user {
+      align-self: flex-end;
+      background: #0f3460;
+      border-bottom-right-radius: 3px;
+    }
+    .assistant {
+      align-self: flex-start;
+      background: #16213e;
+      border: 1px solid #0f3460;
+      border-bottom-left-radius: 3px;
+    }
+    .assistant.streaming { border-color: #e94560; }
+    #input-area {
+      background: #16213e;
+      border-top: 1px solid #0f3460;
+      padding: 12px 16px;
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+    #input {
+      flex: 1;
+      background: #1a1a2e;
+      border: 1px solid #0f3460;
+      color: #e0e0e0;
+      padding: 9px 13px;
+      border-radius: 8px;
+      font-size: 0.92rem;
+      resize: none;
+      font-family: inherit;
+    }
+    #input:focus { outline: none; border-color: #e94560; }
+    #send {
+      background: #e94560;
+      color: #fff;
+      border: none;
+      padding: 9px 18px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 0.92rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    #send:disabled { opacity: 0.45; cursor: not-allowed; }
+    @media (max-width: 480px) {
+      .msg { max-width: 95%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>ShareCV — Hỏi Đáp Điều Khoản CTV</h1>
+    <p>Đặt câu hỏi về điều khoản &amp; điều kiện dành cho Cộng Tác Viên</p>
+  </header>
+
+  <div id="messages">
+    <div class="msg assistant">Xin chào! Tôi có thể giải đáp các câu hỏi về điều khoản Cộng Tác Viên của ShareCV. Bạn muốn hỏi gì?</div>
+  </div>
+
+  <div id="input-area">
+    <textarea id="input" rows="1" placeholder="Nhập câu hỏi của bạn..." maxlength="500"></textarea>
+    <button id="send">Gửi</button>
+  </div>
+
+  <script>
+    const messagesEl = document.getElementById('messages');
+    const inputEl    = document.getElementById('input');
+    const sendBtn    = document.getElementById('send');
+    const MAX_HISTORY = 3;
+
+    let history     = [];
+    let isStreaming = false;
+
+    function addMessage(role, content) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + role;
+      div.textContent = content;
+      messagesEl.appendChild(div);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+      return div;
+    }
+
+    async function sendMessage() {
+      const text = inputEl.value.trim();
+      if (!text || isStreaming) return;
+
+      isStreaming      = true;
+      sendBtn.disabled = true;
+      inputEl.value    = '';
+
+      addMessage('user', text);
+      const assistantDiv = addMessage('assistant', '');
+      assistantDiv.classList.add('streaming');
+
+      try {
+        const response = await fetch('/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: text,
+            history: history.slice(-(MAX_HISTORY * 2))
+          })
+        });
+
+        const reader  = response.body.getReader();
+        const decoder = new TextDecoder();
+        let fullText  = '';
+        let buffer    = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop();
+
+          for (const line of lines) {
+            if (!line.startsWith('data: ')) continue;
+            const data = line.slice(6);
+            if (data === '[DONE]') continue;
+            fullText += data.replace(/\\n/g, '\n');
+            assistantDiv.textContent = fullText;
+            messagesEl.scrollTop = messagesEl.scrollHeight;
+          }
+        }
+
+        assistantDiv.classList.remove('streaming');
+        history.push({ role: 'user',      content: text });
+        history.push({ role: 'assistant', content: fullText });
+        if (history.length > MAX_HISTORY * 2) {
+          history = history.slice(-(MAX_HISTORY * 2));
+        }
+      } catch (err) {
+        assistantDiv.textContent = 'Lỗi kết nối. Vui lòng thử lại.';
+        assistantDiv.classList.remove('streaming');
+      } finally {
+        isStreaming      = false;
+        sendBtn.disabled = false;
+        inputEl.focus();
+      }
+    }
+
+    sendBtn.addEventListener('click', sendMessage);
+    inputEl.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+    inputEl.addEventListener('input', () => {
+      inputEl.style.height = 'auto';
+      inputEl.style.height = Math.min(inputEl.scrollHeight, 120) + 'px';
+    });
+  </script>
+</body>
+</html>
