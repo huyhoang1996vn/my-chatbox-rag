@@ -1,0 +1,8 @@
+fastapi
+uvicorn[standard]
+chromadb
+google-genai
+httpx
+python-dotenv
+pytest
+pytest-asyncio
