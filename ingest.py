@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 COLLECTION_NAME = "sharecv_tos"
+EMBEDDING_MODEL = "gemini-embedding-001"
 CHUNK_SIZE = 1500
 CHUNK_OVERLAP = 150
 
@@ -44,15 +45,15 @@ def get_chroma_client(path: str) -> chromadb.ClientAPI:
 def collection_exists(chroma_path: str) -> bool:
     try:
         client = get_chroma_client(chroma_path)
-        client.get_collection(COLLECTION_NAME)
-        return True
+        # An empty collection means a previous ingest crashed mid-run.
+        return client.get_collection(COLLECTION_NAME).count() > 0
     except Exception:
         return False
 
 
-def ingest(url: str, chroma_path: str) -> int:
-    text = fetch_tos(url)
-    chunks = chunk_text(text)
+def ingest(urls, chroma_path: str) -> int:
+    if isinstance(urls, str):
+        urls = [urls]
 
     ai_client = _genai_client()
     chroma_client = get_chroma_client(chroma_path)
@@ -67,16 +68,22 @@ def ingest(url: str, chroma_path: str) -> int:
         metadata={"hnsw:space": "cosine"}
     )
 
-    for i, chunk in enumerate(chunks):
-        resp = ai_client.models.embed_content(
-            model="text-embedding-004",
-            contents=chunk,
-            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT")
-        )
-        collection.add(
-            ids=[f"chunk_{i}"],
-            embeddings=[resp.embeddings[0].values],
-            documents=[chunk]
-        )
+    total = 0
+    for url in urls:
+        text = fetch_tos(url)
+        chunks = chunk_text(text)
+        for i, chunk in enumerate(chunks):
+            resp = ai_client.models.embed_content(
+                model=EMBEDDING_MODEL,
+                contents=chunk,
+                config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT")
+            )
+            collection.add(
+                ids=[f"{url}::chunk_{i}"],
+                embeddings=[resp.embeddings[0].values],
+                documents=[chunk],
+                metadatas=[{"source": url}],
+            )
+        total += len(chunks)
 
-    return len(chunks)
+    return total
